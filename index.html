@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Footprints · Your travel history, mapped</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">Footprints</span>
+      <span class="brand-sub">your travel history, mapped</span>
+    </div>
+    <div class="topbar-actions" id="topbarActions" hidden>
+      <label class="field">
+        <span>Period</span>
+        <select id="yearFilter"></select>
+      </label>
+      <button class="btn btn-primary" id="wrappedBtn" type="button">✦ Year in review</button>
+      <button class="btn btn-ghost" id="loadOtherBtn" type="button">Load another file</button>
+    </div>
+  </header>
+
+  <!-- ============ Welcome / upload ============ -->
+  <main id="welcome" class="welcome">
+    <section class="hero">
+      <h1>See everywhere you've been.</h1>
+      <p class="lead">Drop in your Google Maps Timeline export to see your journeys on a map, with distance, place and country stats and an estimate of your travel CO₂.</p>
+
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Choose Timeline files">
+        <div class="dz-icon" aria-hidden="true">⇪</div>
+        <div class="dz-title">Drop your Timeline file here</div>
+        <div class="dz-sub">Timeline.json · location-history.json · Takeout .zip · monthly JSON files · Records.json</div>
+        <div class="dz-buttons">
+          <button class="btn btn-primary" id="chooseBtn" type="button">Choose files</button>
+          <button class="btn btn-ghost" id="sampleBtn" type="button">Try with sample data</button>
+        </div>
+        <input type="file" id="fileInput" multiple accept=".json,.zip,application/json,application/zip" hidden />
+      </div>
+      <p class="privacy">🔒 Your file is read in this browser tab and never uploaded. The app downloads only map tiles and a world-borders file.</p>
+    </section>
+
+    <section class="howto">
+      <h2>How to export your Timeline</h2>
+      <p class="muted">Google keeps Timeline on your phone, and there is no API to read it. You need to export it once. Menu names can differ slightly between app versions.</p>
+      <div class="howto-grid">
+        <article class="card howto-card">
+          <h3>Android</h3>
+          <ol>
+            <li>Open <b>Settings → Location → Location services → Timeline</b>.</li>
+            <li>Tap <b>Export Timeline data</b> and save <code>Timeline.json</code>.</li>
+            <li>Move the file to this computer and drop it above.</li>
+          </ol>
+          <p class="muted small">Another route: Google Maps → your profile → <b>Your Timeline</b> → ⋮ → <b>Location &amp; privacy settings</b> → <b>Export Timeline data</b>.</p>
+        </article>
+        <article class="card howto-card">
+          <h3>iPhone</h3>
+          <ol>
+            <li>Open Google Maps → your profile → <b>Your Timeline</b>.</li>
+            <li>Tap ⋯ → <b>Location &amp; privacy settings</b> → <b>Export Timeline data</b>.</li>
+            <li>Save <code>location-history.json</code> and drop it above.</li>
+          </ol>
+        </article>
+        <article class="card howto-card">
+          <h3>Older Google Takeout</h3>
+          <ol>
+            <li>If you downloaded <b>Location History</b> from <a href="https://takeout.google.com" target="_blank" rel="noopener">Google Takeout</a> before Timeline moved to phones, you can use that archive.</li>
+            <li>Drop the whole <code>.zip</code>, or the files in <code>Semantic Location History/</code>, or <code>Records.json</code>.</li>
+          </ol>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ Dashboard ============ -->
+  <main id="dashboard" class="dashboard" hidden>
+    <div class="banner" id="sampleBanner" hidden>
+      <b>Sample data:</b> a made-up traveller based in Bengaluru. <button class="link" id="bannerLoadBtn" type="button">Load your own Timeline →</button>
+    </div>
+    <div class="banner banner-warn" id="sourceNote" hidden></div>
+
+    <section class="kpis" id="kpis" aria-label="Headline stats"></section>
+
+    <section class="card map-card">
+      <div class="card-head">
+        <div>
+          <h2>Your journeys</h2>
+          <p class="muted small" id="mapSubtitle"></p>
+        </div>
+        <div class="layer-toggles" role="group" aria-label="Map layers">
+          <button class="btn btn-primary btn-sm" id="replayBtn" type="button">▶ Replay journeys</button>
+          <label class="toggle"><input type="checkbox" id="layerRoutes" checked /> Routes</label>
+          <label class="toggle"><input type="checkbox" id="layerPlaces" checked /> Places</label>
+          <label class="toggle"><input type="checkbox" id="layerHeat" /> Heatmap</label>
+        </div>
+      </div>
+      <div class="mode-chips" id="modeChips" role="group" aria-label="Filter by transport mode"></div>
+      <div id="map" class="map"></div>
+    </section>
+
+    <section class="grid">
+      <article class="card span-2">
+        <div class="card-head"><h2>By transport mode</h2><span class="muted small">Distance, trips, time and CO₂</span></div>
+        <div id="modeTable"></div>
+      </article>
+
+      <article class="card">
+        <div class="card-head"><h2>Carbon footprint</h2><span class="muted small">Estimated, kg CO₂e</span></div>
+        <div id="co2Card"></div>
+        <div class="vehicle" id="vehicleBox"></div>
+        <details class="settings">
+          <summary>Car settings &amp; method</summary>
+          <div class="settings-row">
+            <label class="field"><span>Car type</span>
+              <select id="carType">
+                <option value="0.170">Petrol / diesel (avg)</option>
+                <option value="0.120">Hybrid</option>
+                <option value="0.050">Electric</option>
+                <option value="0.220">Large SUV</option>
+              </select>
+            </label>
+            <label class="field"><span>People per car</span>
+              <select id="carOcc">
+                <option value="1">1 (just you)</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+              </select>
+            </label>
+          </div>
+          <p class="muted small">The factors are kg CO₂e per passenger-km, roughly following the UK government (DESNZ) conversion factors. Flights include the high-altitude warming uplift and an 8% routing uplift. Walking and cycling count as zero. Treat the results as estimates.</p>
+        </details>
+      </article>
+
+      <article class="card span-2">
+        <div class="card-head"><h2>Distance by month</h2><span class="muted small">km, all modes · hover for breakdown</span></div>
+        <div id="monthChart" class="chart"></div>
+      </article>
+
+      <article class="card">
+        <div class="card-head"><h2>Highlights</h2></div>
+        <div id="highlights"></div>
+      </article>
+
+      <article class="card span-2">
+        <div class="card-head"><h2>When you're on the move</h2><span class="muted small">Trips started, by weekday and hour</span></div>
+        <div id="rhythmChart" class="chart"></div>
+      </article>
+
+      <article class="card">
+        <div class="card-head"><h2>Countries</h2><span class="muted small" id="countryCount"></span></div>
+        <div id="countries"></div>
+      </article>
+
+      <article class="card span-3">
+        <div class="card-head">
+          <h2>Top places</h2>
+          <button class="btn btn-ghost btn-sm" id="nameLookupBtn" type="button" title="Sends the coordinates of your top places to OpenStreetMap Nominatim">Look up place names (OpenStreetMap)</button>
+        </div>
+        <div id="topPlaces"></div>
+      </article>
+    </section>
+
+    <footer class="foot muted small">
+      Map tiles © Esri, HERE, Garmin, © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors. Country borders © Natural Earth. All processing happens in your browser.
+    </footer>
+  </main>
+
+  <div class="overlay" id="loading" hidden>
+    <div class="spinner" aria-hidden="true"></div>
+    <div id="loadingText">Reading your timeline…</div>
+  </div>
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+  <script src="js/parsers.js"></script>
+  <script src="js/emissions.js"></script>
+  <script src="js/geo.js"></script>
+  <script src="js/sample.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/replay.js"></script>
+  <script src="js/vehicle.js"></script>
+  <script src="js/wrapped.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
