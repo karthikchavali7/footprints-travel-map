@@ -131,23 +131,67 @@
     for (const v of visits) {
       const key = v.placeId || `g${(v.pos[0] / 0.002).toFixed(0)}_${(v.pos[1] / 0.002).toFixed(0)}`;
       let c = map.get(key);
-      if (!c) { c = { key, lat: 0, lng: 0, n: 0, ms: 0, name: null, address: null, sem: null, first: v.startMs, last: v.startMs }; map.set(key, c); }
+      if (!c) { c = { key, lat: 0, lng: 0, n: 0, ms: 0, name: null, address: null, sem: null, first: v.startMs, last: v.startMs, nightMs: 0, workMs: 0, weekendMs: 0, eveMs: 0, role: null }; map.set(key, c); }
       c.lat += v.pos[0]; c.lng += v.pos[1]; c.n++;
       c.ms += Math.max(0, v.endMs - v.startMs);
+      addPattern(c, v);
       c.name = c.name || v.name; c.address = c.address || v.address; c.sem = c.sem || v.semType;
       c.first = Math.min(c.first, v.startMs); c.last = Math.max(c.last, v.startMs);
     }
     const out = [...map.values()].map((c) => ({ ...c, lat: c.lat / c.n, lng: c.lng / c.n }));
     out.sort((a, b) => b.ms - a.ms);
+    // Home = where you spend nights; Work = where you spend weekday working hours.
+    const home = out.find((p) => p.sem === 'HOME') || out.filter((p) => p.nightMs > 0).sort((a, b) => b.nightMs - a.nightMs)[0];
+    if (home) home.role = 'home';
+    const work = out.find((p) => p.sem === 'WORK' && p !== home)
+      || out.filter((p) => p !== home && p.n >= 5 && p.workMs >= 20 * 3.6e6).sort((a, b) => b.workMs - a.workMs)[0];
+    if (work) work.role = 'work';
     return out;
   }
+
+  /** Splits a visit's time into night / weekday-work / weekend / evening buckets (viewer's local time). */
+  function addPattern(c, v) {
+    const STEP = 30 * 60000;
+    const end = Math.min(v.endMs, v.startMs + 14 * 86400000);
+    for (let t = v.startMs; t < end; t += STEP) {
+      const d = new Date(t), h = d.getHours(), dow = d.getDay(), part = Math.min(STEP, end - t);
+      if (h >= 22 || h < 6) c.nightMs += part;
+      else if (dow >= 1 && dow <= 5 && h >= 9 && h < 18) c.workMs += part;
+      else if (dow === 0 || dow === 6) c.weekendMs += part;
+      else c.eveMs += part;
+    }
+  }
+  const ROLE = { home: 'Home', work: 'Work' };
   function placeLabel(p) {
-    if (state.placeNames[p.key]) return state.placeNames[p.key];
+    const found = Names.get(p.lat, p.lng);
+    if (p.role) {
+      const where = p.name || (found && (found.name || found.area || found.city));
+      return where && where !== ROLE[p.role] ? `${ROLE[p.role]} · ${where}` : ROLE[p.role];
+    }
     if (p.name) return p.name;
-    if (p.sem === 'HOME') return 'Home';
-    if (p.sem === 'WORK') return 'Work';
-    const c = Geo.countryAt(p.lat, p.lng);
-    return `Place near ${p.lat.toFixed(3)}, ${p.lng.toFixed(3)}${c ? ` · ${c}` : ''}`;
+    if (found && found.label) return found.label;
+    return describePlace(p);
+  }
+
+  /** No name available: describe the place from when you go there and how far it is from home. */
+  function describePlace(p) {
+    const home = state.home;
+    const country = Geo.countryAt(p.lat, p.lng);
+    const homeCountry = home ? Geo.countryAt(home.lat, home.lng) : null;
+    let where = '';
+    if (country && homeCountry && country !== homeCountry) where = `, ${country}`;
+    else if (home) {
+      const d = Parsers.haversineKm([home.lat, home.lng], [p.lat, p.lng]);
+      where = ` · ${d < 10 ? fmt(d, 1) : fmt(d)} km from home`;
+    }
+    const tot = p.nightMs + p.workMs + p.weekendMs + p.eveMs || 1;
+    let kind;
+    if (p.nightMs / tot > 0.4) kind = 'Overnight stay';
+    else if (p.workMs / tot > 0.6 && p.n >= 3) kind = 'Weekday daytime spot';
+    else if (p.weekendMs / tot > 0.6) kind = 'Weekend spot';
+    else if (p.eveMs / tot > 0.5) kind = 'Evening spot';
+    else kind = p.n >= 5 ? 'Regular spot' : 'Visited place';
+    return kind + where;
   }
 
   // ---------------- stats ----------------
@@ -178,8 +222,8 @@
     for (const p of places) addC(p.lat, p.lng, p.first);
     for (const t of trips) { addC(t.start[0], t.start[1], t.startMs); addC(t.end[0], t.end[1], t.endMs); }
 
-    // home = semantic HOME, else most time spent
-    const home = places.find((p) => p.sem === 'HOME') || places[0] || null;
+    // home = semantic HOME, else where most nights are spent, else most time spent
+    const home = places.find((p) => p.role === 'home') || places[0] || null;
 
     const flights = trips.filter((t) => t.group === 'flight');
     const longest = (arr) => arr.reduce((a, b) => (!a || b.km > a.km ? b : a), null);
@@ -396,7 +440,10 @@
 
   function renderHighlights(s) {
     const items = [];
-    const where = (p) => Geo.countryAt(p[0], p[1]) || `${p[0].toFixed(2)}, ${p[1].toFixed(2)}`;
+    const where = (p) => {
+      const c = Names.getCity(p[0], p[1]);
+      return c || Geo.countryAt(p[0], p[1]) || 'somewhere at sea';
+    };
     if (s.longestFlight) {
       const f = s.longestFlight;
       items.push(['✈', 'Longest flight', `${fmt(f.km)} km`, `${where(f.start)} → ${where(f.end)} · ${dateFmt(f.startMs)}`]);
@@ -432,34 +479,51 @@
       li.onclick = go;
       li.onkeydown = (e) => { if (e.key === 'Enter') go(); };
     });
-    const unnamed = top.filter((p) => !p.name && !state.placeNames[p.key]).length;
-    $('nameLookupBtn').hidden = state.isSample || unnamed === 0;
     state.topPlaces = top;
   }
 
-  async function lookupNames() {
-    const top = (state.topPlaces || []).filter((p) => !p.name && !state.placeNames[p.key]);
-    if (!top.length) return;
-    if (!confirm(`This sends the coordinates of your ${top.length} top places to OpenStreetMap's Nominatim service to look up their names. Do you want to continue?`)) return;
-    const btn = $('nameLookupBtn');
-    btn.disabled = true;
-    for (let i = 0; i < top.length; i++) {
-      const p = top[i];
-      btn.textContent = `Looking up ${i + 1}/${top.length}…`;
-      try {
-        const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&lat=${p.lat.toFixed(5)}&lon=${p.lng.toFixed(5)}`, { headers: { Accept: 'application/json' } });
-        const j = await r.json();
-        const a = j.address || {};
-        const area = a.suburb || a.neighbourhood || a.city_district || a.town || a.city || a.village || '';
-        const nm = j.name || a.amenity || a.building || a.road || '';
-        const city = a.city || a.town || a.village || a.state || '';
-        state.placeNames[p.key] = [nm, area !== nm ? area : '', city !== area ? city : ''].filter(Boolean).join(', ') || j.display_name;
-      } catch (e) { console.warn(e); }
-      await new Promise((r) => setTimeout(r, 1100)); // Nominatim usage policy: max 1 request/second
+  // ---------------- place names (OpenStreetMap, asked once) ----------------
+  function nameTargets() {
+    const s = lastStats;
+    if (!s || state.isSample) return [];
+    const t = [];
+    for (const p of s.places.slice(0, 15)) if (!p.name && !Names.get(p.lat, p.lng)) t.push({ lat: p.lat, lng: p.lng, city: false });
+    if (s.farthest && !Names.get(s.farthest.p.lat, s.farthest.p.lng)) t.push({ lat: s.farthest.p.lat, lng: s.farthest.p.lng, city: false });
+    for (const f of [s.longestFlight].filter(Boolean)) for (const e of [f.start, f.end]) if (!Names.getCity(e[0], e[1])) t.push({ lat: e[0], lng: e[1], city: true });
+    return t;
+  }
+
+  let naming = false;
+  async function fetchNames() {
+    if (naming || Names.consent() !== 'on') return;
+    const targets = nameTargets();
+    if (!targets.length) return;
+    naming = true;
+    renderNamePrompt(targets.length);
+    let done = 0;
+    for (const t of targets) {
+      await Names.lookup(t.lat, t.lng, t.city);
+      done++;
+      renderNamePrompt(targets.length - done);
+      if (done % 4 === 0 || done === targets.length) render(false);
     }
-    btn.disabled = false;
-    btn.textContent = 'Look up place names (OpenStreetMap)';
-    render(false);
+    naming = false;
+    renderNamePrompt(0);
+  }
+
+  function renderNamePrompt(remaining) {
+    const box = $('namePrompt');
+    const consent = Names.consent();
+    if (state.isSample || consent === 'off' || (consent === 'on' && !remaining) || (!consent && !nameTargets().length)) { box.hidden = true; return; }
+    box.hidden = false;
+    if (consent === 'on') {
+      box.innerHTML = `<span class="spinner sm" aria-hidden="true"></span> Looking up place names… ${remaining} left`;
+      return;
+    }
+    box.innerHTML = `<div><b>Show real place names?</b> <span class="muted small">Your phone export doesn't include them. Footprints can look up your top places on OpenStreetMap (this sends their coordinates there) and remember the names on this device.</span></div>
+      <div class="np-actions"><button class="btn btn-primary btn-sm" id="npYes" type="button">Show names</button><button class="btn btn-ghost btn-sm" id="npNo" type="button">Not now</button></div>`;
+    $('npYes').onclick = () => { Names.setConsent('on'); fetchNames(); };
+    $('npNo').onclick = () => { Names.setConsent('off'); box.hidden = true; };
   }
 
   // ---------------- main render ----------------
@@ -468,6 +532,7 @@
     const { trips, visits } = filtered();
     if (!mapOnly || !lastStats) lastStats = computeStats(trips, visits);
     const s = lastStats;
+    if (!mapOnly) state.home = s.home;
     renderChips(s);
     drawMap(trips, s, fit);
     if (mapOnly) return;
@@ -480,6 +545,8 @@
     renderHighlights(s);
     renderCountries(s);
     renderPlaces(s);
+    renderNamePrompt(0);
+    if (!naming) fetchNames();
   }
 
   // ---------------- replay ----------------
@@ -562,7 +629,6 @@
   $('loadOtherBtn').onclick = () => input.click();
   $('bannerLoadBtn').onclick = () => input.click();
   input.onchange = () => { readFiles(input.files); input.value = ''; };
-  $('nameLookupBtn').onclick = lookupNames;
 
   ['dragenter', 'dragover'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); $('dropzone').classList.add('drag'); }));
   ['dragleave', 'drop'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === 'drop' || e.target === document.documentElement) $('dropzone').classList.remove('drag'); }));

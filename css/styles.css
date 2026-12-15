@@ -279,3 +279,8 @@ select {
 .modal-actions { display: flex; gap: 8px; align-items: center; }
 .poster { min-height: 0; display: grid; place-items: center; }
 .poster svg { display: block; height: min(78vh, 1350px); width: auto; max-width: 100%; border-radius: 14px; }
+
+/* place-name prompt */
+.name-prompt { display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 12px; padding: 12px 14px; border-radius: 12px; background: rgba(51, 140, 237, 0.10); border: 1px solid rgba(51, 140, 237, 0.35); font-size: 0.9rem; }
+.name-prompt .np-actions { display: flex; gap: 8px; }
+.spinner.sm { display: inline-block; width: 14px; height: 14px; border-width: 2px; vertical-align: -2px; margin-right: 6px; }

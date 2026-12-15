@@ -40,7 +40,7 @@
         </div>
         <input type="file" id="fileInput" multiple accept=".json,.zip,application/json,application/zip" hidden />
       </div>
-      <p class="privacy">🔒 Your file is read in this browser tab and never uploaded. The app downloads only map tiles and a world-borders file.</p>
+      <p class="privacy">🔒 Your file is read in this browser tab and never uploaded. Place names are looked up on OpenStreetMap only if you say yes.</p>
     </section>
 
     <section class="howto">
@@ -158,8 +158,8 @@
       <article class="card span-3">
         <div class="card-head">
           <h2>Top places</h2>
-          <button class="btn btn-ghost btn-sm" id="nameLookupBtn" type="button" title="Sends the coordinates of your top places to OpenStreetMap Nominatim">Look up place names (OpenStreetMap)</button>
         </div>
+        <div class="name-prompt" id="namePrompt" hidden></div>
         <div id="topPlaces"></div>
       </article>
     </section>
@@ -182,6 +182,7 @@
   <script src="js/parsers.js"></script>
   <script src="js/emissions.js"></script>
   <script src="js/geo.js"></script>
+  <script src="js/names.js"></script>
   <script src="js/sample.js"></script>
   <script src="js/charts.js"></script>
   <script src="js/replay.js"></script>

@@ -34,7 +34,7 @@
   };
 
   const NAMES = {
-    'sample-home': 'Home', 'sample-work': 'Office · Koramangala', 'sample-cafe': 'Corner café, Indiranagar',
+    'sample-home': 'Indiranagar', 'sample-work': 'Koramangala', 'sample-cafe': 'Corner café, Indiranagar',
     'sample-gym': 'Gym', 'sample-park': 'Cubbon Park', 'sample-mall': 'Phoenix Marketcity',
     'sample-lake': 'Bellandur Lake trail', 'sample-lunch': 'Lunch spots near the office', 'sample-fuel': 'Petrol pump · 100 Feet Road',
     'sample-hotel-bom': 'Hotel · Mumbai', 'sample-hotel-goi': 'Beach stay · Goa', 'sample-hotel-del': 'Hotel · New Delhi',
