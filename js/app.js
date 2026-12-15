@@ -23,6 +23,7 @@
     data: null, isSample: false, year: 'all',
     enabled: new Set(GROUPS.map((g) => g.id)),
     placeNames: {}, // cluster key -> name from lookup / sample
+    shared: null, // { name, period, created } when viewing someone's shared link
   };
 
   // ---------------- loading ----------------
@@ -75,6 +76,7 @@
       return;
     }
     state.isSample = false;
+    state.shared = null;
     state.placeNames = {};
     await start(data);
   }
@@ -88,6 +90,7 @@
     await new Promise((r) => setTimeout(r, 30));
     const chunk = Parsers.detectAndParse(Sample.generate(), 'sample');
     state.isSample = true;
+    state.shared = null;
     state.placeNames = {};
     for (const v of chunk.visits) if (Sample.NAMES[v.placeId]) v.name = Sample.NAMES[v.placeId];
     await start(Parsers.merge([chunk]));
@@ -102,6 +105,14 @@
     $('dashboard').hidden = false;
     $('topbarActions').hidden = false;
     $('sampleBanner').hidden = !state.isSample;
+    const sb = $('sharedBanner');
+    sb.hidden = !state.shared;
+    if (state.shared) {
+      const who = state.shared.name ? `${state.shared.name}'s travels` : 'A shared travel timeline';
+      $('sharedTitle').textContent = `${who} · ${state.shared.period}`;
+    }
+    $('shareBtn').hidden = !!state.shared;
+    $('loadOtherBtn').textContent = state.shared ? 'Map your own timeline' : 'Load another file';
     const note = $('sourceNote');
     note.hidden = !data.onlyRaw;
     note.textContent = data.onlyRaw ? 'This is raw GPS data (Records.json), so trips and transport modes are estimated from speed. The semantic Timeline files give more accurate results.' : '';
@@ -129,7 +140,7 @@
   function clusterPlaces(visits) {
     const map = new Map();
     for (const v of visits) {
-      const key = v.placeId || `g${(v.pos[0] / 0.002).toFixed(0)}_${(v.pos[1] / 0.002).toFixed(0)}`;
+      const key = placeKey(v);
       let c = map.get(key);
       if (!c) { c = { key, lat: 0, lng: 0, n: 0, ms: 0, name: null, address: null, sem: null, first: v.startMs, last: v.startMs, nightMs: 0, workMs: 0, weekendMs: 0, eveMs: 0, role: null }; map.set(key, c); }
       c.lat += v.pos[0]; c.lng += v.pos[1]; c.n++;
@@ -147,6 +158,10 @@
       || out.filter((p) => p !== home && p.n >= 5 && p.workMs >= 20 * 3.6e6).sort((a, b) => b.workMs - a.workMs)[0];
     if (work) work.role = 'work';
     return out;
+  }
+
+  function placeKey(v) {
+    return v.placeId || `g${(v.pos[0] / 0.002).toFixed(0)}_${(v.pos[1] / 0.002).toFixed(0)}`;
   }
 
   /** Splits a visit's time into night / weekday-work / weekend / evening buckets (viewer's local time). */
@@ -485,7 +500,7 @@
   // ---------------- place names (OpenStreetMap, asked once) ----------------
   function nameTargets() {
     const s = lastStats;
-    if (!s || state.isSample) return [];
+    if (!s || state.isSample || state.shared) return [];
     const t = [];
     for (const p of s.places.slice(0, 15)) if (!p.name && !Names.get(p.lat, p.lng)) t.push({ lat: p.lat, lng: p.lng, city: false });
     if (s.farthest && !Names.get(s.farthest.p.lat, s.farthest.p.lng)) t.push({ lat: s.farthest.p.lat, lng: s.farthest.p.lng, city: false });
@@ -514,7 +529,7 @@
   function renderNamePrompt(remaining) {
     const box = $('namePrompt');
     const consent = Names.consent();
-    if (state.isSample || consent === 'off' || (consent === 'on' && !remaining) || (!consent && !nameTargets().length)) { box.hidden = true; return; }
+    if (state.isSample || state.shared || consent === 'off' || (consent === 'on' && !remaining) || (!consent && !nameTargets().length)) { box.hidden = true; return; }
     box.hidden = false;
     if (consent === 'on') {
       box.innerHTML = `<span class="spinner sm" aria-hidden="true"></span> Looking up place names… ${remaining} left`;
@@ -597,7 +612,7 @@
     const r = vehicleResult, v = Vehicle.verdict(r);
     const current = $('carType').value;
     const canApply = CAR_VALUE[v.kind] && CAR_VALUE[v.kind] !== current;
-    const canLookup = !state.isSample && r.unnamed.length > 0 && !r.looked;
+    const canLookup = !state.isSample && !state.shared && r.unnamed.length > 0 && !r.looked;
     box.innerHTML = `
       <div class="vehicle-head"><span class="fact-icon">🚘</span><div>
         <b>Your car: ${CAR_NAME[current]}${localStorage.getItem('footprints.car') ? '' : ' <span class="muted small">(default)</span>'}</b>
@@ -620,13 +635,186 @@
     $('vhPick').onclick = () => { const d = document.querySelector('.settings'); d.open = true; $('carType').focus(); };
   }
 
+  // ---------------- sharing ----------------
+  const R4 = (x) => Math.round(x * 1e4) / 1e4;
+  const pt = (p) => [R4(p[0]), R4(p[1])];
+
+  /** Builds a compact, privacy-trimmed copy of the selected period. */
+  function buildSnapshot({ year, hideHomeWork, includeNames, name }) {
+    const { trips, visits } = filtered(year);
+    const places = clusterPlaces(visits);
+    const byKey = new Map(places.map((p) => [p.key, p]));
+
+    // Areas to hide: real home/work replaced by a point ~1.5 km away, in a fixed random direction.
+    const zones = [];
+    if (hideHomeWork) {
+      for (const p of places) {
+        if (!p.role) continue;
+        const ang = Math.random() * 2 * Math.PI, d = 0.0135; // ≈1.5 km
+        zones.push({ role: p.role, c: [p.lat, p.lng], fuzz: [p.lat + d * Math.sin(ang), p.lng + (d * Math.cos(ang)) / Math.cos((p.lat * Math.PI) / 180)] });
+      }
+    }
+    const zoneOf = (q) => zones.find((z) => Parsers.haversineKm(z.c, q) < 0.8);
+    const mask = (q) => { const z = zoneOf(q); return z ? z.fuzz : q; };
+
+    const T = trips.map((t) => {
+      let path = t.path ? t.path.filter((q) => !zoneOf(q)) : null;
+      if (path) path = Parsers.downsample(path, 24).map(pt);
+      return {
+        s: t.sub, a: pt(mask(t.start)), b: pt(mask(t.end)), t0: t.startMs, t1: t.endMs, km: Math.round(t.km * 100) / 100,
+        p: path && path.length ? path : undefined, i: t.inferred ? 1 : undefined, l: [t.local.date, t.local.hour, t.local.dow],
+      };
+    });
+    const V = visits.map((v) => {
+      const z = zoneOf(v.pos);
+      const out = { q: pt(z ? z.fuzz : v.pos), t0: v.startMs, t1: v.endMs, l: [v.local.date, v.local.hour, v.local.dow] };
+      if (z) { out.k = z.role; return out; }
+      const pl = byKey.get(placeKey(v));
+      if (pl && pl.role) out.k = pl.role;
+      if (includeNames && pl) {
+        const nm = pl.name || (Names.get(pl.lat, pl.lng) || {}).label;
+        if (nm) out.n = nm;
+      }
+      return out;
+    });
+    return {
+      v: 1, name: (name || '').slice(0, 40), period: year === 'all' ? 'All time' : String(year), created: Date.now(),
+      car: { perKm: Emissions.settings.carPerKm, occ: Emissions.settings.occupancy }, trips: T, visits: V,
+    };
+  }
+
+  function snapshotToData(snap) {
+    const loc = (l, ms) => {
+      if (!l) return Parsers.localParts(null, ms);
+      const [y, m] = l[0].split('-').map(Number);
+      return { date: l[0], year: y, month: m, hour: l[1], dow: l[2] };
+    };
+    const trips = snap.trips.map((t) => ({
+      sub: t.s, group: Parsers.SUB_TO_GROUP[t.s] || 'other', start: t.a, end: t.b, startMs: t.t0, endMs: t.t1, km: t.km,
+      path: t.p ? [t.a, ...t.p, t.b] : null, inferred: !!t.i, local: loc(t.l, t.t0), src: 'shared',
+    }));
+    const visits = snap.visits.map((v) => ({
+      pos: v.q, startMs: v.t0, endMs: v.t1, placeId: v.k ? `shared-${v.k}` : null, semType: v.k === 'home' ? 'HOME' : v.k === 'work' ? 'WORK' : null,
+      name: v.n || null, address: null, local: loc(v.l, v.t0),
+    }));
+    return { trips, visits, points: [], onlyRaw: false };
+  }
+
+  async function gzipB64(obj) {
+    const stream = new Blob([JSON.stringify(obj)]).stream().pipeThrough(new CompressionStream('gzip'));
+    const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  async function gunzipB64(b64) {
+    const bytes = Uint8Array.from(atob(b64.trim()), (c) => c.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return JSON.parse(await new Response(stream).text());
+  }
+
+  const MY_SHARES = 'footprints.myShares';
+  const myShares = () => { try { return JSON.parse(localStorage.getItem(MY_SHARES) || '[]'); } catch (e) { return []; } };
+  const saveShares = (list) => { try { localStorage.setItem(MY_SHARES, JSON.stringify(list)); } catch (e) { /* ignore */ } };
+  const shareUrl = (id) => `${location.origin}${location.pathname}?share=${id}`;
+
+  let shareModal;
+  function openShare() {
+    if (!shareModal) {
+      shareModal = document.createElement('div');
+      shareModal.className = 'modal';
+      document.body.appendChild(shareModal);
+      shareModal.addEventListener('click', (e) => { if (e.target === shareModal) shareModal.hidden = true; });
+    }
+    const period = state.year === 'all' ? 'All time' : state.year;
+    let savedName = '';
+    try { savedName = localStorage.getItem('footprints.shareName') || ''; } catch (e) { /* ignore */ }
+    shareModal.innerHTML = `
+      <div class="modal-card share-card" role="dialog" aria-modal="true" aria-label="Share your timeline">
+        <div class="modal-head"><h2>Share your timeline</h2><button class="btn btn-ghost btn-sm" id="shClose" type="button" aria-label="Close">✕</button></div>
+        <p class="muted small">Anyone with the link can see a read-only copy of your map and stats for <b>${esc(period)}</b>. Change the Period at the top to share a different range.</p>
+        <label class="field col"><span>Your name (optional)</span><input id="shName" type="text" maxlength="40" placeholder="e.g. Karthik" value="${esc(savedName)}" /></label>
+        <label class="check"><input type="checkbox" id="shHide" checked /> <span><b>Hide my home and work</b> <span class="muted small">(recommended). Their exact spots are moved about 1.5 km away, and routes near them are trimmed.</span></span></label>
+        <label class="check"><input type="checkbox" id="shNames" checked /> <span><b>Include place names</b> <span class="muted small">that you've looked up</span></span></label>
+        <div class="share-actions"><button class="btn btn-primary" id="shCreate" type="button">Create link</button></div>
+        <div id="shResult"></div>
+        <div id="shList"></div>
+      </div>`;
+    shareModal.hidden = false;
+    $('shClose').onclick = () => { shareModal.hidden = true; };
+    $('shCreate').onclick = createShare;
+    renderShareList();
+  }
+
+  async function createShare() {
+    const btn = $('shCreate'), out = $('shResult');
+    btn.disabled = true; btn.textContent = 'Creating link…';
+    try {
+      const name = $('shName').value.trim();
+      try { localStorage.setItem('footprints.shareName', name); } catch (e) { /* ignore */ }
+      const snap = buildSnapshot({ year: state.year, hideHomeWork: $('shHide').checked, includeNames: $('shNames').checked, name });
+      const body = await gzipB64(snap);
+      const r = await fetch('/api/share', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `Server said ${r.status}`);
+      const list = myShares();
+      list.unshift({ id: j.id, key: j.deleteKey, created: Date.now(), period: snap.period });
+      saveShares(list);
+      const url = shareUrl(j.id);
+      out.innerHTML = `<div class="share-link"><input id="shUrl" readonly value="${esc(url)}" /><button class="btn btn-primary btn-sm" id="shCopy" type="button">Copy</button>${navigator.share ? '<button class="btn btn-ghost btn-sm" id="shNative" type="button">Share…</button>' : ''}</div>
+        <p class="muted small">Send this link to anyone. You can delete it below at any time.</p>`;
+      $('shCopy').onclick = async () => {
+        try { await navigator.clipboard.writeText(url); $('shCopy').textContent = 'Copied ✓'; } catch (e) { $('shUrl').select(); }
+      };
+      if ($('shNative')) $('shNative').onclick = () => navigator.share({ title: 'My travel timeline', url }).catch(() => {});
+      renderShareList();
+    } catch (e) {
+      out.innerHTML = `<p class="error">Couldn't create the link: ${esc(e.message)}${location.protocol === 'file:' ? '. Sharing only works on the website, not on a file opened from disk.' : ''}</p>`;
+    } finally {
+      btn.disabled = false; btn.textContent = 'Create link';
+    }
+  }
+
+  function renderShareList() {
+    const list = myShares();
+    const box = $('shList');
+    if (!box) return;
+    box.innerHTML = list.length ? `<h3 class="share-list-title">Your links</h3><ul class="share-list">${list.map((s, i) => `
+      <li><a href="${esc(shareUrl(s.id))}" target="_blank" rel="noopener">${esc(s.period)} · ${new Date(s.created).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</a>
+      <button class="btn btn-ghost btn-sm" data-del="${i}" type="button">Delete</button></li>`).join('')}</ul>` : '';
+    box.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
+      const s = list[+b.dataset.del];
+      b.disabled = true; b.textContent = 'Deleting…';
+      const r = await fetch(`/api/share?id=${encodeURIComponent(s.id)}&key=${encodeURIComponent(s.key)}`, { method: 'DELETE' }).catch(() => null);
+      if (r && (r.ok || r.status === 404)) { saveShares(myShares().filter((x) => x.id !== s.id)); renderShareList(); }
+      else { b.disabled = false; b.textContent = 'Retry delete'; }
+    }));
+  }
+
+  async function loadShared(id) {
+    setLoading(true, 'Opening shared timeline…');
+    try {
+      const r = await fetch(`/api/share?id=${encodeURIComponent(id)}`);
+      if (!r.ok) throw new Error(r.status === 404 ? 'This shared timeline was deleted or the link is wrong.' : `Server said ${r.status}`);
+      const snap = await gunzipB64(await r.text());
+      state.isSample = false;
+      state.placeNames = {};
+      state.shared = { name: snap.name, period: snap.period, created: snap.created };
+      if (snap.car) { Emissions.settings.carPerKm = snap.car.perKm; Emissions.settings.occupancy = snap.car.occ; }
+      await start(snapshotToData(snap));
+    } catch (e) {
+      setLoading(false);
+      alert(`Couldn't open the shared timeline. ${e.message}`);
+    }
+  }
+
   // ---------------- wiring ----------------
   const input = $('fileInput');
   $('chooseBtn').onclick = (e) => { e.stopPropagation(); input.click(); };
   $('dropzone').onclick = () => input.click();
   $('dropzone').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } };
   $('sampleBtn').onclick = (e) => { e.stopPropagation(); loadSample(); };
-  $('loadOtherBtn').onclick = () => input.click();
+  $('loadOtherBtn').onclick = () => (state.shared ? (location.href = location.pathname) : input.click());
   $('bannerLoadBtn').onclick = () => input.click();
   input.onchange = () => { readFiles(input.files); input.value = ''; };
 
@@ -637,6 +825,8 @@
   $('yearFilter').onchange = (e) => { if (Replay.active()) Replay.stop(); state.year = e.target.value; render(true); };
   $('replayBtn').onclick = startReplay;
   $('wrappedBtn').onclick = openWrapped;
+  $('shareBtn').onclick = openShare;
+  $('sharedOwnBtn').onclick = () => { location.href = location.pathname; };
   function applyCar(save = true) {
     Emissions.settings.carPerKm = +$('carType').value;
     Emissions.settings.occupancy = +$('carOcc').value;
@@ -660,5 +850,7 @@
     }, 150);
   });
 
-  if (/[?&]sample\b/.test(location.search)) loadSample();
+  const shareId = new URLSearchParams(location.search).get('share');
+  if (shareId) loadShared(shareId);
+  else if (/[?&]sample\b/.test(location.search)) loadSample();
 })();

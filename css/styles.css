@@ -284,3 +284,22 @@ select {
 .name-prompt { display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 12px; padding: 12px 14px; border-radius: 12px; background: rgba(51, 140, 237, 0.10); border: 1px solid rgba(51, 140, 237, 0.35); font-size: 0.9rem; }
 .name-prompt .np-actions { display: flex; gap: 8px; }
 .spinner.sm { display: inline-block; width: 14px; height: 14px; border-width: 2px; vertical-align: -2px; margin-right: 6px; }
+
+/* share */
+.share-card { width: min(560px, 100%); gap: 14px; }
+.field.col { flex-direction: column; align-items: stretch; gap: 6px; }
+.field input, .share-link input {
+  background: var(--surface-2); color: var(--ink); border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 12px; font: inherit; font-size: 16px; min-width: 0;
+}
+.check { display: flex; gap: 10px; align-items: flex-start; font-size: 0.92rem; cursor: pointer; }
+.check input { margin-top: 3px; accent-color: var(--accent); width: 18px; height: 18px; flex: none; }
+.share-actions { display: flex; gap: 10px; }
+.share-link { display: flex; gap: 8px; align-items: center; }
+.share-link input { flex: 1; font-size: 0.9rem; }
+.share-list-title { font-size: 0.9rem; color: var(--ink-2); margin-top: 6px; }
+.share-list { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 6px; }
+.share-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.error { color: #eb6263; }
+#sharedBanner { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+#sharedBanner .link { margin-left: auto; }

@@ -20,6 +20,7 @@
         <select id="yearFilter"></select>
       </label>
       <button class="btn btn-primary" id="wrappedBtn" type="button">✦ Year in review</button>
+      <button class="btn btn-ghost" id="shareBtn" type="button">⤴ Share</button>
       <button class="btn btn-ghost" id="loadOtherBtn" type="button">Load another file</button>
     </div>
   </header>
@@ -79,6 +80,10 @@
   <main id="dashboard" class="dashboard" hidden>
     <div class="banner" id="sampleBanner" hidden>
       <b>Sample data:</b> a made-up traveller based in Bengaluru. <button class="link" id="bannerLoadBtn" type="button">Load your own Timeline →</button>
+    </div>
+    <div class="banner" id="sharedBanner" hidden>
+      <b id="sharedTitle">Shared timeline</b> <span class="muted">· read-only. Home and work may be hidden for privacy.</span>
+      <button class="link" id="sharedOwnBtn" type="button">Map your own timeline →</button>
     </div>
     <div class="banner banner-warn" id="sourceNote" hidden></div>
 
